@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { formations } from "@/db/schema";
 import { setupDatabase } from "@/db/setup";
+import { sql } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -84,5 +85,63 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error(e);
     return NextResponse.json({ ok: false, error: "Gagal memuat data" }, { status: 500 });
+  }
+}
+
+// Tambah jurusan + formasi baru dari web (tersimpan permanen di database).
+export async function POST(req: Request) {
+  try {
+    await setupDatabase();
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const kualifikasi = String(body.kualifikasi ?? "").trim();
+    const jabatan = String(body.jabatan ?? "").trim();
+    const instansi = String(body.instansi ?? "").trim();
+    const unitKerja = String(body.unitKerja ?? "").trim() || "-";
+    const lokasi = String(body.lokasi ?? "").trim();
+    const jenisFormasi = String(body.jenisFormasi ?? "Umum").trim() || "Umum";
+    const kebutuhan = Math.max(1, Math.min(10000, parseInt(String(body.kebutuhan ?? "1"), 10) || 1));
+    const pendaftar = Math.max(0, Math.min(1000000, parseInt(String(body.pendaftar ?? "0"), 10) || 0));
+    const tahun = parseInt(String(body.tahun ?? "2024"), 10) || 2024;
+
+    if (kualifikasi.length < 3) return NextResponse.json({ ok: false, error: "Nama jurusan minimal 3 huruf." }, { status: 400 });
+    if (jabatan.length < 3) return NextResponse.json({ ok: false, error: "Nama jabatan minimal 3 huruf." }, { status: 400 });
+    if (instansi.length < 3) return NextResponse.json({ ok: false, error: "Nama instansi minimal 3 huruf." }, { status: 400 });
+    if (lokasi.length < 2) return NextResponse.json({ ok: false, error: "Lokasi penempatan wajib diisi." }, { status: 400 });
+
+    const kode = `USR-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1296)
+      .toString(36)
+      .toUpperCase()
+      .padStart(2, "0")}`;
+    const verifMs = Math.min(pendaftar, Math.round(pendaftar * 0.75));
+
+    const inserted = await db
+      .insert(formations)
+      .values({ kode, instansi, unitKerja, jabatan, kualifikasi, jenisFormasi, kebutuhan, pendaftar, verifMs, lokasi, tahun, sumber: "Input pengguna" })
+      .returning({ id: formations.id });
+
+    return NextResponse.json({ ok: true, id: inserted[0]?.id ?? null, kode });
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ ok: false, error: "Gagal menyimpan. Coba lagi." }, { status: 500 });
+  }
+}
+
+// Hapus formasi input pengguna (data bawaan dilindungi).
+export async function DELETE(req: Request) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const id = parseInt(searchParams.get("id") ?? "", 10);
+    if (!id) return NextResponse.json({ ok: false, error: "ID tidak valid." }, { status: 400 });
+    const deleted = await db
+      .delete(formations)
+      .where(sql`${formations.id} = ${id} and ${formations.sumber} = 'Input pengguna'`)
+      .returning({ id: formations.id });
+    if (deleted.length === 0) {
+      return NextResponse.json({ ok: false, error: "Hanya data input pengguna yang bisa dihapus." }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ ok: false, error: "Gagal menghapus." }, { status: 500 });
   }
 }

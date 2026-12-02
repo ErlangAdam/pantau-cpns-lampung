@@ -15,6 +15,7 @@ type FormationRow = {
   verifMs: number;
   lokasi: string;
   tahun: number;
+  sumber: string;
   updatedAt: string;
   rasio: number;
   persaingan: string;
@@ -117,32 +118,6 @@ function deskripsiPekerjaan(jabatan: string, kualifikasi: string): string {
   return "Melaksanakan tugas kedinasan sesuai jabatan, menyusun laporan berkala serta berkoordinasi dengan unit kerja terkait.";
 }
 
-// Link pengumuman resmi per instansi — sumber data formasi.
-// Data di web ini adalah simulasi pola BKN 2024, tautan di bawah
-// mengarah ke kanal pengumuman resmi tempat angka resmi diverifikasi.
-const SUMBER_PENGUMUMAN: Record<string, string> = {
-  "Pemprov Lampung": "https://lampungprov.go.id",
-  "Pemkot Bandar Lampung": "https://bandarlampungkota.go.id",
-  "Pemkot Metro": "https://metrokota.go.id",
-  "Pemkab Lampung Selatan": "https://lampungselatankab.go.id",
-  "Pemkab Lampung Tengah": "https://lampungtengahkab.go.id",
-  "Pemkab Lampung Utara": "https://lampungutarakab.go.id",
-  "Pemkab Lampung Timur": "https://lampungtimurkab.go.id",
-  "Pemkab Lampung Barat": "https://lampungbaratkab.go.id",
-  "Pemkab Tanggamus": "https://tanggamuskab.go.id",
-  "Pemkab Way Kanan": "https://waykanankab.go.id",
-  "Pemkab Pesawaran": "https://pesawarankab.go.id",
-  "Pemkab Pringsewu": "https://pringsewukab.go.id",
-  "Pemkab Mesuji": "https://mesujikab.go.id",
-  "Pemkab Tulang Bawang": "https://tulangbawangkab.go.id",
-  "Pemkab Tulang Bawang Barat": "https://tulangbawangbaratkab.go.id",
-  "Pemkab Pesisir Barat": "https://pesisirbaratkab.go.id",
-};
-
-function sumberUrl(instansi: string) {
-  return SUMBER_PENGUMUMAN[instansi] ?? SUMBER_SSCASN;
-}
-
 function DotRating({ keramaian }: { keramaian: string }) {
   const filled = keramaian === "Sepi" ? 1 : keramaian === "Sedang" ? 3 : keramaian === "Ramai" ? 4 : 5;
   const color =
@@ -184,17 +159,14 @@ function fmtTime(iso?: string) {
 export default function Page() {
   const [data, setData] = useState<FormationRow[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [instansiList, setInstansiList] = useState<string[]>([]);
   const [kualifikasi, setKualifikasi] = useState("Semua");
   const [q, setQ] = useState("");
   const [qDebounced, setQDebounced] = useState("");
-  const [instansi, setInstansi] = useState("Semua");
-  const [keramaian, setKeramaian] = useState("Semua");
   const [sort, setSort] = useState("pendaftar_asc");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [intervalSec, setIntervalSec] = useState(15);
+  const [intervalSec] = useState(15);
   const [countdown, setCountdown] = useState(15);
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
@@ -256,8 +228,8 @@ export default function Page() {
         const params = new URLSearchParams({
           q: qDebounced,
           kualifikasi,
-          instansi,
-          keramaian,
+          instansi: "Semua",
+          keramaian: "Semua",
           sort,
         });
         const [fRes, sRes] = await Promise.all([
@@ -280,7 +252,6 @@ export default function Page() {
             setTimeout(() => setFlashIds(new Set()), 1800);
           }
           setData(rows);
-          setInstansiList(fJson.instansiList ?? []);
           setLastUpdated(fJson.lastUpdated);
         }
         if (sJson.ok) setStats(sJson);
@@ -290,7 +261,7 @@ export default function Page() {
         if (!silent) setLoading(false);
       }
     },
-    [qDebounced, kualifikasi, instansi, keramaian, sort, showToast]
+    [qDebounced, kualifikasi, sort, showToast]
   );
 
   const doRefresh = useCallback(async () => {
@@ -343,12 +314,6 @@ export default function Page() {
     setCountdown(intervalSec);
   }, [intervalSec]);
 
-  const counts = useMemo(() => {
-    const m: Record<string, number> = { Semua: stats?.totalFormasi ?? 0 };
-    for (const p of stats?.perJurusan ?? []) m[p.kualifikasi] = p.formasi;
-    return m;
-  }, [stats]);
-
   const exportUrl = useMemo(() => {
     const p = new URLSearchParams({ format: "csv", kualifikasi });
     return `/api/export?${p.toString()}`;
@@ -367,6 +332,73 @@ export default function Page() {
       showToast("Rumus IMPORTDATA tersalin! Tempel di sel A1 Google Sheets kamu.");
     } catch {
       showToast("Gagal menyalin rumus.");
+    }
+  };
+
+  // ── Tambah jurusan + formasi ──
+  const [showAdd, setShowAdd] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [fJur, setFJur] = useState("");
+  const [fJab, setFJab] = useState("");
+  const [fIns, setFIns] = useState("");
+  const [fUnit, setFUnit] = useState("");
+  const [fLok, setFLok] = useState("");
+  const [fButuh, setFButuh] = useState("1");
+  const [fDaftar, setFDaftar] = useState("0");
+
+  const instansiSaran = useMemo(() => Array.from(new Set(data.map((d) => d.instansi))).sort(), [data]);
+
+  const submitAdd = async (stay: boolean) => {
+    if (saving) return;
+    if (fJur.trim().length < 3) return showToast("Isi nama jurusan dulu (min. 3 huruf).");
+    if (fJab.trim().length < 3) return showToast("Isi nama jabatan dulu.");
+    if (fIns.trim().length < 3) return showToast("Isi instansi dulu.");
+    if (fLok.trim().length < 2) return showToast("Isi lokasi penempatan.");
+    setSaving(true);
+    try {
+      const res = await fetch("/api/formations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kualifikasi: fJur, jabatan: fJab, instansi: fIns, unitKerja: fUnit, lokasi: fLok, kebutuhan: fButuh, pendaftar: fDaftar }),
+      });
+      const j = await res.json();
+      if (!j.ok) {
+        showToast(j.error || "Gagal menyimpan.");
+        return;
+      }
+      await loadData(true);
+      showToast(`✅ Tersimpan! ${fJur.trim()} — ${fJab.trim()}`);
+      setFJab("");
+      setFIns("");
+      setFUnit("");
+      setFLok("");
+      setFButuh("1");
+      setFDaftar("0");
+      if (!stay) {
+        setShowAdd(false);
+        setFJur("");
+      }
+    } catch {
+      showToast("Gagal menyimpan. Coba lagi.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteCustom = async (id: number) => {
+    if (!window.confirm("Hapus formasi input ini? Data bawaan tidak bisa dihapus.")) return;
+    try {
+      const res = await fetch(`/api/formations?id=${id}`, { method: "DELETE" });
+      const j = await res.json();
+      if (!j.ok) {
+        showToast(j.error || "Gagal menghapus.");
+        return;
+      }
+      setSelected(null);
+      await loadData(true);
+      showToast("🗑 Formasi input dihapus.");
+    } catch {
+      showToast("Gagal menghapus.");
     }
   };
 
@@ -431,7 +463,7 @@ export default function Page() {
                   <span className="live-dot inline-block h-2 w-2 rounded-full bg-white" /> LIVE
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 sm:text-xs">Spreadsheet realtime • Sepi → Ramai • 5 jurusan • Se-Provinsi Lampung</p>
+              <p className="text-[11px] font-bold tracking-widest text-slate-400 sm:text-xs">SPREADSHEET REALTIME</p>
             </div>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
@@ -477,141 +509,63 @@ export default function Page() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-4 px-4 py-5">
-        {/* ── HERO + STATS ── */}
-        <section className="animate-slide-up overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-teal-950 p-5 text-white shadow-xl ring-1 ring-slate-800 sm:p-7 dark:ring-slate-700">
-          <div className="flex flex-wrap items-start gap-4">
-            <div className="min-w-[260px] flex-1">
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">Formasi CPNS Lampung • Tahun 2024 • Pola BKN</p>
-              <h2 className="mt-1 text-2xl font-black leading-tight sm:text-3xl">
-                Dari yang <span className="text-emerald-300">paling sepi</span> sampai <span className="text-rose-300">paling ramai.</span>
-              </h2>
-              <p className="mt-2 max-w-2xl text-sm text-slate-300">
-                Tabel di bawah sudah <b>urut otomatis dari pendaftar paling sedikit</b> untuk 5 jurusan: <b>S-1 Pendidikan Matematika</b>, <b>S-1 Teknik Sipil</b>, <b>S-1 Manajemen</b>, <b>S-1 Manajemen Bisnis Syariah</b>, dan <b>D-III Analis Kimia</b>. Data me-refresh sendiri tiap {intervalSec} detik — seperti Google Sheets yang hidup.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 ring-1 ring-white/15">
-                  <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} className="h-3.5 w-3.5 accent-emerald-400" />
-                  Auto-refresh {autoRefresh ? "ON" : "OFF"}
-                </label>
-                {[10, 15, 30, 60].map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setIntervalSec(s)}
-                    className={`rounded-full px-3 py-1.5 font-bold ring-1 ${intervalSec === s ? "bg-emerald-400 text-slate-950 ring-emerald-300" : "bg-white/10 text-slate-200 ring-white/15 hover:bg-white/20"}`}
-                  >
-                    {s}d
-                  </button>
-                ))}
-              </div>
-            </div>
-            {stats && (
-              <div className="grid w-full max-w-md grid-cols-2 gap-2 sm:grid-cols-3">
-                {[
-                  { l: "Total Formasi", v: fmt(stats.totalFormasi), s: "titik" },
-                  { l: "Total Kebutuhan", v: fmt(stats.totalKebutuhan), s: "kursi" },
-                  { l: "Total Pendaftar", v: fmt(stats.totalPendaftar), s: "submit" },
-                  { l: "Rata2 Persaingan", v: `1 : ${stats.avgRasio}`, s: "per kursi" },
-                  { l: "Refresh ke", v: fmt(stats.refreshCount), s: `+${fmt(stats.refreshDelta)} masuk` },
-                  { l: "Cakupan", v: "15+", s: "kab/kota" },
-                ].map((c) => (
-                  <div key={c.l} className="rounded-xl bg-white/10 p-3 ring-1 ring-white/15 backdrop-blur">
-                    <p className="text-[10px] uppercase tracking-wide text-slate-400">{c.l}</p>
-                    <p className="tabular text-xl font-black text-white">{c.v}</p>
-                    <p className="text-[11px] text-slate-400">{c.s}</p>
-                  </div>
-                ))}
-              </div>
-            )}
+        {/* ── JURUSAN (kartu bar kompak) ── */}
+        <section className="rounded-2xl bg-white p-2.5 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
+          <div className="mb-2 flex items-center gap-2 px-1">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">🎓 Filter Jurusan</p>
+            <button onClick={() => setShowAdd(true)} className="ml-auto rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-500 active:scale-95">＋ Tambah Jurusan</button>
           </div>
-
-          {/* extrem cards */}
-          {stats?.tersepi && stats?.teramai && (
-            <div className="mt-4 grid gap-2 sm:grid-cols-2">
-              <div className="flex items-start gap-3 rounded-xl bg-emerald-400/10 p-3 ring-1 ring-emerald-400/30">
-                <span className="text-2xl">🎯</span>
-                <div className="text-xs">
-                  <p className="font-extrabold uppercase tracking-wide text-emerald-300">Peluang emas • Paling sepi</p>
-                  <p className="mt-0.5 font-bold text-white">{stats.tersepi.jabatan} — {stats.tersepi.instansi}</p>
-                  <p className="tabular text-slate-300">{stats.tersepi.pendaftar} pendaftar • {stats.tersepi.kebutuhan} kursi • {stats.tersepi.persaingan}</p>
+          {stats ? (
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+              <button key="Semua" onClick={() => setKualifikasi("Semua")} className={`rounded-xl bg-slate-50 p-2 text-left ring-1 transition hover:shadow dark:bg-slate-800 ${kualifikasi === "Semua" ? "ring-2 ring-slate-950 dark:ring-emerald-400" : "ring-slate-200 dark:ring-slate-700"}`}>
+                <p className="truncate text-[11px] font-extrabold text-slate-700 dark:text-slate-200">📑 Semua</p>
+                <p className="tabular mt-0.5 text-base font-black dark:text-white">1 : {stats.avgRasio}</p>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                  <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500" style={{ width: `${Math.min(100, (stats.avgRasio / 120) * 100)}%` }} />
                 </div>
-              </div>
-              <div className="flex items-start gap-3 rounded-xl bg-rose-500/10 p-3 ring-1 ring-rose-400/30">
-                <span className="text-2xl">🔥</span>
-                <div className="text-xs">
-                  <p className="font-extrabold uppercase tracking-wide text-rose-300">Paling ramai • Hindari jika cari aman</p>
-                  <p className="mt-0.5 font-bold text-white">{stats.teramai.jabatan} — {stats.teramai.instansi}</p>
-                  <p className="tabular text-slate-300">{stats.teramai.pendaftar} pendaftar • {stats.teramai.kebutuhan} kursi • {stats.teramai.persaingan}</p>
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* ── JURUSAN TABS ── */}
-        <section className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {JURUSAN.map((j) => (
-              <button
-                key={j}
-                onClick={() => setKualifikasi(j)}
-                className={`whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-extrabold ring-1 transition sm:text-sm ${kualifikasi === j ? "bg-slate-950 text-white ring-slate-950 shadow dark:bg-emerald-400 dark:text-slate-950 dark:ring-emerald-300" : "bg-slate-50 text-slate-600 ring-slate-200 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-700"}`}
-              >
-                {j === "Semua" ? "📑 Semua Jurusan" : `🎓 ${JURUSAN_SHORT[j]}`}
-                <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] tabular ${kualifikasi === j ? "bg-white/20" : "bg-slate-200 dark:bg-slate-700"}`}>{counts[j] ?? 0}</span>
+                <p className="tabular mt-1 text-[10px] text-slate-500 dark:text-slate-400">{fmt(stats.totalPendaftar)} • {stats.totalFormasi} formasi</p>
               </button>
-            ))}
-          </div>
-
-          {/* per jurusan bars */}
-          {stats && (
-            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {stats.perJurusan.map((p) => (
-                <button key={p.kualifikasi} onClick={() => setKualifikasi(p.kualifikasi)} className={`rounded-xl bg-slate-50 p-3 text-left ring-1 transition hover:shadow dark:bg-slate-800 ${kualifikasi === p.kualifikasi ? "ring-2 ring-slate-950 dark:ring-emerald-400" : "ring-slate-200 dark:ring-slate-700"}`}>
-                  <p className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">{JURUSAN_SHORT[p.kualifikasi] ?? p.kualifikasi}</p>
-                  <p className="tabular mt-1 text-lg font-black dark:text-white">1 : {p.rasio} <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">rata-rata</span></p>
-                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                <button key={p.kualifikasi} onClick={() => setKualifikasi(p.kualifikasi)} className={`rounded-xl bg-slate-50 p-2 text-left ring-1 transition hover:shadow dark:bg-slate-800 ${kualifikasi === p.kualifikasi ? "ring-2 ring-slate-950 dark:ring-emerald-400" : "ring-slate-200 dark:ring-slate-700"}`}>
+                  <p className="truncate text-[11px] font-extrabold text-slate-700 dark:text-slate-200">🎓 {JURUSAN_SHORT[p.kualifikasi] ?? p.kualifikasi}</p>
+                  <p className="tabular mt-0.5 text-base font-black dark:text-white">1 : {p.rasio}</p>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
                     <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500" style={{ width: `${Math.min(100, (p.rasio / 120) * 100)}%` }} />
                   </div>
-                  <p className="tabular mt-1 text-[11px] text-slate-500 dark:text-slate-400">{fmt(p.pendaftar)} pendaftar • {p.formasi} formasi</p>
+                  <p className="tabular mt-1 text-[10px] text-slate-500 dark:text-slate-400">{fmt(p.pendaftar)} • {p.formasi} formasi</p>
                 </button>
               ))}
             </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+              {[...Array(6)].map((_, i) => (
+                <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+              ))}
+            </div>
           )}
         </section>
 
-        {/* ── FILTER + EXPORT BAR ── */}
+        {/* ── FILTER (simpel) ── */}
         <section className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
-          <div className="grid gap-2 lg:grid-cols-[1fr_170px_150px_170px]">
+          <div className="grid gap-2 sm:grid-cols-[1fr_170px]">
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="🔍 Cari instansi / jabatan / unit kerja / lokasi…  (cth: Bandar Lampung, Guru, PUPR)"
+              placeholder="🔍 Cari instansi / jabatan / lokasi…  (cth: Bandar Lampung, Guru, PUPR)"
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800 dark:focus:ring-emerald-950"
             />
-            <select value={instansi} onChange={(e) => setInstansi(e.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              <option value="Semua">🏛 Semua Instansi</option>
-              {instansiList.map((i) => (
-                <option key={i} value={i}>{i}</option>
-              ))}
-            </select>
-            <select value={keramaian} onChange={(e) => setKeramaian(e.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              <option value="Semua">📶 Semua tingkat</option>
-              <option value="Sepi">🟢 Sepi (≤1:10)</option>
-              <option value="Sedang">🟡 Sedang (1:11–40)</option>
-              <option value="Ramai">🟠 Ramai (1:41–100)</option>
-              <option value="Sangat Ramai">🔴 Sangat Ramai (&gt;1:100)</option>
-            </select>
             <select value={sort} onChange={(e) => setSort(e.target.value)} className="rounded-xl border border-slate-950 bg-slate-950 px-3 py-2.5 text-sm font-bold text-white outline-none dark:border-slate-700 dark:bg-slate-800">
-              <option value="pendaftar_asc">⬆ Paling SEPI dulu (default)</option>
-              <option value="pendaftar_desc">⬇ Paling RAMAI dulu</option>
-              <option value="rasio_asc">🎯 Rasio terkecil dulu</option>
-              <option value="rasio_desc">🔥 Rasio terbesar dulu</option>
-              <option value="peluang_desc">🍀 Peluang terbesar dulu</option>
-              <option value="kebutuhan_desc">💺 Kebutuhan terbanyak</option>
+              <option value="pendaftar_asc">⬆ SEPI dulu</option>
+              <option value="pendaftar_desc">⬇ RAMAI dulu</option>
+              <option value="peluang_desc">🍀 Peluang terbesar</option>
             </select>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="tabular text-xs text-slate-500 dark:text-slate-400">Menampilkan <b className="text-slate-900 dark:text-slate-100">{data.length}</b> formasi • {autoRefresh ? `refresh otomatis ${countdown}d` : "auto-refresh mati"}</span>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
+              <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} className="h-3.5 w-3.5 accent-emerald-500" />
+              Auto {autoRefresh ? "ON" : "OFF"}
+            </label>
+            <span className="tabular ml-auto text-xs text-slate-500 dark:text-slate-400"><b className="text-slate-900 dark:text-slate-100">{data.length}</b> formasi • {autoRefresh ? `${countdown}d` : "jeda"}</span>
           </div>
         </section>
 
@@ -784,37 +738,38 @@ export default function Page() {
         </footer>
       </main>
 
-      {/* ── DETAIL MODAL ── */}
+      {/* ── DETAIL MODAL (ramping, gampang ditutup) ── */}
       {selected && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm" onClick={() => setSelected(null)}>
-          <div className="animate-slide-up w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900 dark:ring-1 dark:ring-slate-700" onClick={(e) => e.stopPropagation()}>
-            <div className="bg-slate-950 p-5 text-white">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-300">{selected.kode} • Peringkat #{data.findIndex((d) => d.id === selected.id) + 1} dari {data.length} (sepi → ramai)</p>
-              <h3 className="mt-1 text-lg font-black leading-snug">{selected.jabatan}</h3>
-              <p className="text-sm text-slate-300">{selected.instansi} — {selected.unitKerja}</p>
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-sm" onClick={() => setSelected(null)}>
+          <div className="animate-slide-up relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-2xl dark:bg-slate-900 dark:ring-1 dark:ring-slate-700" onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => setSelected(null)} aria-label="Tutup" className="absolute right-2.5 top-2.5 z-10 grid h-11 w-11 place-items-center rounded-full bg-black/50 text-xl font-black text-white backdrop-blur transition hover:bg-black/70 active:scale-95">✕</button>
+            <div className="bg-slate-950 p-4 pr-16 text-white">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-300">{selected.kode} • #{data.findIndex((d) => d.id === selected.id) + 1}/{data.length}</p>
+              <h3 className="mt-1 text-base font-black leading-snug">{selected.jabatan}</h3>
+              <p className="text-xs text-slate-300">{selected.instansi} — {selected.unitKerja}</p>
             </div>
-            <div className="space-y-3 p-5 text-sm">
-              <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="space-y-2.5 p-4 text-sm">
+              <div className="grid grid-cols-3 gap-1.5 text-center">
                 {[
                   { l: "Kursi", v: String(selected.kebutuhan) },
                   { l: "Pendaftar", v: fmt(selected.pendaftar) },
-                  { l: "Persaingan", v: `1:${selected.rasio}` },
+                  { l: "Saing", v: `1:${selected.rasio}` },
                 ].map((c) => (
-                  <div key={c.l} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700">
-                    <p className="text-[11px] uppercase text-slate-500 dark:text-slate-400">{c.l}</p>
-                    <p className="tabular text-xl font-black dark:text-white">{c.v}</p>
+                  <div key={c.l} className="rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700">
+                    <p className="text-[10px] uppercase text-slate-500 dark:text-slate-400">{c.l}</p>
+                    <p className="tabular text-lg font-black dark:text-white">{c.v}</p>
                   </div>
                 ))}
               </div>
-              <div className={`rounded-xl p-3 text-sm ring-1 ${KERAMAIAN_BADGE[selected.keramaian]}`}>
-                {selected.keramaian === "Sepi" && <p><b>🎯 Rekomendasi: AMBIL.</b> Peluang lolos {selected.peluangPersen}%. Formasi sepi biasanya karena lokasi jauh — justru itu keunggulanmu kalau siap ditempatkan di {selected.lokasi}.</p>}
-                {selected.keramaian === "Sedang" && <p><b>🟡 Layak diperjuangkan.</b> Peluang {selected.peluangPersen}%. Siapkan SKD ≥ 420 agar aman di perangkingan.</p>}
-                {selected.keramaian === "Ramai" && <p><b>🟠 Risiko tinggi.</b> Peluang tinggal {selected.peluangPersen}%. Hanya ambil jika kamu domisili {selected.lokasi} / punya nilai TOEFL/SKD di atas rata-rata.</p>}
-                {selected.keramaian === "Sangat Ramai" && <p><b>🔴 Sebaiknya hindari</b> kecuali nekat. {fmt(selected.pendaftar)} orang berebut {selected.kebutuhan} kursi ({selected.peluangPersen}% peluang). Cari alternatif sepi di jurusan sama.</p>}
+              <div className={`rounded-xl p-2.5 text-xs ring-1 ${KERAMAIAN_BADGE[selected.keramaian]}`}>
+                {selected.keramaian === "Sepi" && <p><b>🎯 AMBIL.</b> Peluang {selected.peluangPersen}%. Cocok kalau siap ditempatkan di {selected.lokasi}.</p>}
+                {selected.keramaian === "Sedang" && <p><b>🟡 Layak.</b> Peluang {selected.peluangPersen}%. Siapkan SKD ≥ 420.</p>}
+                {selected.keramaian === "Ramai" && <p><b>🟠 Risiko tinggi.</b> Peluang {selected.peluangPersen}%. Hanya jika domisili {selected.lokasi}.</p>}
+                {selected.keramaian === "Sangat Ramai" && <p><b>🔴 Hindari</b> kecuali nekat. {fmt(selected.pendaftar)} orang berebut {selected.kebutuhan} kursi.</p>}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-lg bg-slate-50 p-2.5 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"><b>Kualifikasi</b><br />{selected.kualifikasi}</div>
-                <div className="rounded-lg bg-slate-50 p-2.5 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"><b>Lokasi</b><br />{selected.lokasi} • {selected.tahun}</div>
+              <div className="grid grid-cols-2 gap-1.5 text-xs">
+                <div className="rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"><b>Kualifikasi</b><br />{selected.kualifikasi}</div>
+                <div className="rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"><b>Lokasi</b><br />{selected.lokasi} • {selected.tahun}</div>
               </div>
               <div className="overflow-hidden rounded-xl ring-1 ring-slate-200 dark:ring-slate-700">
                 <div className="flex items-center justify-between bg-slate-50 px-3 py-2 dark:bg-slate-800">
@@ -861,10 +816,13 @@ export default function Page() {
                   </div>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <button onClick={() => setSelected(null)} className="flex-1 rounded-xl bg-slate-950 py-2.5 text-sm font-extrabold text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600">Tutup</button>
-                <a href={exportUrl} className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-center text-sm font-extrabold text-white hover:bg-emerald-500">⬇ Unduh datanya</a>
+              <div className="sticky bottom-0 -mx-4 -mb-4 flex gap-2 border-t border-slate-200 bg-white/95 p-3 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
+                <button onClick={() => setSelected(null)} className="flex-1 rounded-xl bg-slate-950 py-3 text-sm font-extrabold text-white hover:bg-slate-800 active:scale-[0.98] dark:bg-slate-700 dark:hover:bg-slate-600">✕ Tutup</button>
+                <a href={exportUrl} className="flex-1 rounded-xl bg-emerald-600 py-3 text-center text-sm font-extrabold text-white hover:bg-emerald-500">⬇ Unduh datanya</a>
               </div>
+              {selected.sumber === "Input pengguna" && (
+                <button onClick={() => deleteCustom(selected.id)} className="w-full rounded-xl py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40">🗑 Hapus formasi ini (input pengguna)</button>
+              )}
             </div>
           </div>
         </div>
@@ -907,6 +865,58 @@ export default function Page() {
           </div>
         );
       })()}
+
+      {/* ── TAMBAH JURUSAN MODAL ── */}
+      {showAdd && (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-sm" onClick={() => setShowAdd(false)}>
+          <div className="animate-slide-up w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900 dark:ring-1 dark:ring-slate-700" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-black dark:text-white">＋ Tambah Jurusan & Formasi</h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Langsung tersimpan permanen + muncul sebagai kartu jurusan & baris tabel baru.</p>
+            <div className="mt-3 space-y-2.5 text-sm">
+              <div>
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Jurusan / Kualifikasi *</label>
+                <input value={fJur} onChange={(e) => setFJur(e.target.value)} placeholder="cth: S-1 Ilmu Hukum" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Jabatan *</label>
+                <input value={fJab} onChange={(e) => setFJab(e.target.value)} placeholder="cth: Analis Hukum Ahli Pertama" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Instansi *</label>
+                <input value={fIns} onChange={(e) => setFIns(e.target.value)} placeholder="cth: Pemkab Way Kanan" list="saran-instansi" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+                <datalist id="saran-instansi">
+                  {instansiSaran.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Unit Kerja</label>
+                <input value={fUnit} onChange={(e) => setFUnit(e.target.value)} placeholder="cth: Bagian Hukum Setda (opsional)" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Lokasi Penempatan *</label>
+                <input value={fLok} onChange={(e) => setFLok(e.target.value)} placeholder="cth: Blambangan Umpu" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Kursi</label>
+                  <input value={fButuh} onChange={(e) => setFButuh(e.target.value)} type="number" min={1} inputMode="numeric" className="tabular w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Pendaftar</label>
+                  <input value={fDaftar} onChange={(e) => setFDaftar(e.target.value)} type="number" min={0} inputMode="numeric" className="tabular w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" />
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button onClick={() => submitAdd(false)} disabled={saving} className="rounded-xl bg-emerald-600 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-500 disabled:opacity-60">{saving ? "Menyimpan…" : "💾 Simpan"}</button>
+              <button onClick={() => submitAdd(true)} disabled={saving} className="rounded-xl bg-slate-950 py-2.5 text-sm font-extrabold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-slate-700 dark:hover:bg-slate-600">{saving ? "…" : "💾＋ Tambah lagi"}</button>
+            </div>
+            <button onClick={() => setShowAdd(false)} className="mt-2 w-full rounded-xl bg-slate-100 py-2.5 text-sm font-extrabold text-slate-500 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400">Batal</button>
+          </div>
+        </div>
+      )}
 
       {/* ── SHEETS GUIDE MODAL ── */}
       {showGuide && (
