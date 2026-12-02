@@ -33,12 +33,14 @@ export async function setupDatabase() {
     )
   `);
 
-  const count = await db.execute(sql`select count(*)::int as c from formations`);
-  const c = Number((count.rows[0] as unknown as { c: number }).c ?? 0);
-  let seeded = false;
-  if (c === 0) {
-    await db.insert(formations).values(SEED_FORMATIONS);
-    seeded = true;
-  }
-  return { tablesReady: true, seeded, count: seeded ? SEED_FORMATIONS.length : c };
+  const before = await db.execute(sql`select count(*)::int as c from formations`);
+  const cBefore = Number((before.rows[0] as unknown as { c: number }).c ?? 0);
+  // Upsert: baris baru (kode belum ada) ikut masuk ke database lama,
+  // baris lama tidak diubah (pendaftar realtime tetap aman).
+  await db.insert(formations).values(SEED_FORMATIONS).onConflictDoNothing({ target: formations.kode });
+  // Bersihkan kualifikasi yang sudah dihapus dari daftar (otomatis di DB lama).
+  const cleaned = await db.execute(sql`delete from formations where kualifikasi in ('S-1 Ekonomi', 'S-1 Administrasi Bisnis', 'D-III Manajemen')`);
+  const after = await db.execute(sql`select count(*)::int as c from formations`);
+  const cAfter = Number((after.rows[0] as unknown as { c: number }).c ?? 0);
+  return { tablesReady: true, seeded: cBefore === 0, added: cAfter - cBefore, removed: cleaned.rowCount ?? 0, count: cAfter };
 }

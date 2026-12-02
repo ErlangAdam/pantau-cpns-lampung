@@ -19,10 +19,21 @@ export async function GET() {
     });
   } catch (e) {
     console.error(e);
+    const msg = e instanceof Error ? e.message : String(e);
+    const hint = msg.includes("DATABASE_URL")
+      ? "DATABASE_URL belum diisi di Vercel → Settings → Environment Variables → tambah → Redeploy."
+      : msg.includes("password authentication failed") || msg.includes("28P01")
+        ? "Password/username Neon salah → copy ulang connection string dari tombol Connect → update di Vercel → Redeploy."
+        : msg.includes("ENOTFOUND") || msg.includes("getaddrinfo")
+          ? "Host Neon salah → pastikan copy connection string lengkap (ada @ep-...neon.tech)."
+          : msg.includes("timeout") || msg.includes("Connection terminated")
+            ? "Koneksi ke Neon timeout → coba buka lagi 10 detik kemudian (Neon sedang bangun dari tidur)."
+            : "Pastikan DATABASE_URL di Vercel sudah benar lalu Redeploy.";
     return NextResponse.json(
       {
         ok: false,
-        error: "Gagal setup. Pastikan DATABASE_URL di Vercel sudah benar lalu Redeploy.",
+        error: hint,
+        detail: msg.slice(0, 300),
       },
       { status: 500 }
     );

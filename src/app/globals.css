@@ -1,7 +1,14 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --sheet-grid: #e2e8f0;
+}
+
+.dark {
+  --sheet-grid: #1e293b;
+  color-scheme: dark;
 }
 
 html {
@@ -18,8 +25,15 @@ body {
   border-bottom: 1px solid var(--sheet-grid);
   border-right: 1px solid #f1f5f9;
 }
+.dark .sheet-table th,
+.dark .sheet-table td {
+  border-right-color: #1e293b;
+}
 .sheet-table thead th {
   border-bottom: 2px solid #cbd5e1;
+}
+.dark .sheet-table thead th {
+  border-bottom-color: #334155;
 }
 
 .sheet-scroll::-webkit-scrollbar {
@@ -28,6 +42,9 @@ body {
 }
 .sheet-scroll::-webkit-scrollbar-track {
   background: #f1f5f9;
+}
+.dark .sheet-scroll::-webkit-scrollbar-track {
+  background: #0f172a;
 }
 .sheet-scroll::-webkit-scrollbar-thumb {
   background: #94a3b8;
@@ -54,6 +71,7 @@ body {
   0% { background-color: #fef9c3; }
   100% { background-color: transparent; }
 }
+.dark .row-flash,
 .row-flash {
   animation: flash-row 1.6s ease;
 }
@@ -68,4 +86,10 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  header, .no-print {
+    display: none !important;
+  }
 }
